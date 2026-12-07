@@ -1,0 +1,1525 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>絵しりとり ロール紙レイアウトエディタ</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- jsPDF for PDF generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- PDF.js for importing multi-page PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #f3f4f6;
+            color: #1f2937;
+            overflow-x: hidden;
+        }
+        /* カスタムスクロールバー */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #e5e7eb;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #9ca3af;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6b7280;
+        }
+        /* チェックボード背景（透明・余白確認用） */
+        .bg-checker {
+            background-image: linear-gradient(45deg, #e5e7eb 25%, transparent 25%), 
+                              linear-gradient(-45deg, #e5e7eb 25%, transparent 25%), 
+                              linear-gradient(45deg, transparent 75%, #e5e7eb 75%), 
+                              linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+            background-size: 16px 16px;
+            background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+        }
+        .cut-line-handle {
+            cursor: ns-resize;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+
+    <!-- ヘッダー -->
+    <header class="bg-white border-b border-gray-200 px-4 py-3 flex flex-wrap items-center justify-between gap-4 shadow-sm z-10">
+        <div class="flex items-center gap-2">
+            <div class="bg-indigo-600 text-white p-2 rounded-lg">
+                <i data-lucide="scroll-text" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <h1 class="text-lg font-bold text-gray-900 leading-tight">絵しりとりレイアウトエディタ</h1>
+                <p class="text-xs text-gray-500">下から上・右から左へ自動整列＆分割調整</p>
+            </div>
+        </div>
+
+        <!-- コントロールパネル -->
+        <div class="flex flex-wrap items-center gap-3">
+            <!-- 画像・PDFインポート -->
+            <label class="cursor-pointer bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium px-3 py-2 rounded-lg border border-indigo-200 flex items-center gap-2 transition text-sm">
+                <i data-lucide="folder-plus" class="w-4 h-4"></i>
+                <span>画像 / PDFを追加 (複数可)</span>
+                <input type="file" id="fileInput" multiple accept="image/*,application/pdf,.pdf" class="hidden">
+            </label>
+
+            <!-- サンプルデータ生成 -->
+            <button id="loadSampleBtn" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium px-3 py-2 rounded-lg border border-gray-300 flex items-center gap-1.5 transition text-sm" title="テスト用の縦長絵しりとり画像を生成します">
+                <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                <span>サンプル読込</span>
+            </button>
+
+            <div class="h-6 w-px bg-gray-300 hidden sm:block"></div>
+
+            <!-- 基準高さ設定 -->
+            <div class="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
+                <label for="targetHeightInput" class="text-xs font-medium text-gray-600 whitespace-nowrap">1列の最大高さ(px):</label>
+                <input type="number" id="targetHeightInput" value="1200" min="200" max="10000" step="50" class="w-20 text-sm font-semibold text-gray-800 bg-white border border-gray-300 rounded px-2 py-1 focus:outline-none focus:border-indigo-500">
+                <label class="flex items-center gap-1 text-xs text-indigo-700 font-medium cursor-pointer bg-indigo-50 px-2 py-1 rounded border border-indigo-200" title="分割ライン上に絵の線がある場合、自動的にその下の空白部分へラインをずらします">
+                    <input type="checkbox" id="avoidInkCheck" checked class="rounded text-indigo-600">
+                    <span>絵を避けて分割</span>
+                </label>
+                <button id="autoSliceBtn" class="bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs font-medium px-2 py-1 rounded transition" title="指定した高さ（および余白自動検出）で分割し直します">
+                    自動再分割
+                </button>
+            </div>
+
+            <!-- 列間隔設定 -->
+            <div class="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
+                <label for="gapInput" class="text-xs font-medium text-gray-600 whitespace-nowrap">列の隙間(px):</label>
+                <input type="number" id="gapInput" value="20" min="0" max="200" step="5" class="w-16 text-sm font-semibold text-gray-800 bg-white border border-gray-300 rounded px-2 py-1 focus:outline-none focus:border-indigo-500">
+            </div>
+
+            <!-- 折り返し列数設定 -->
+            <div class="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200" title="プレビュー上で指定列数ごとに上の段へ折り返します（0で折り返しなし・横一列）">
+                <label for="colsPerRowInput" class="text-xs font-medium text-gray-600 whitespace-nowrap">プレビュー折り返し:</label>
+                <input type="number" id="colsPerRowInput" value="0" min="0" max="200" step="1" class="w-14 text-sm font-semibold text-gray-800 bg-white border border-gray-300 rounded px-2 py-1 focus:outline-none focus:border-indigo-500">
+            </div>
+
+            <!-- 調整結果のエクスポート・インポート -->
+            <div class="flex items-center gap-1.5">
+                <button id="exportConfigBtn" disabled class="bg-white hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed text-gray-700 font-medium px-2.5 py-2 rounded-lg border border-gray-300 flex items-center gap-1 transition text-xs" title="現在の並び順と分割位置の調整データをJSONで保存します">
+                    <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-600"></i>
+                    <span>設定保存</span>
+                </button>
+                <label class="cursor-pointer bg-white hover:bg-gray-100 text-gray-700 font-medium px-2.5 py-2 rounded-lg border border-gray-300 flex items-center gap-1 transition text-xs" title="保存した調整データ(JSON)を読み込んで分割位置を復元します">
+                    <i data-lucide="upload" class="w-3.5 h-3.5 text-indigo-600"></i>
+                    <span>設定読込</span>
+                    <input type="file" id="importConfigInput" accept="application/json,.json" class="hidden">
+                </label>
+            </div>
+
+            <!-- PDF出力設定＆保存ボタン -->
+            <div class="flex items-center gap-1.5 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                <label for="pdfColsPerPageInput" class="text-xs font-medium text-emerald-800 whitespace-nowrap" title="PDF出力時に1ページあたり何列ずつ分割して高画質出力するか（0なら1ページに結合）">PDF分割(列/頁):</label>
+                <input type="number" id="pdfColsPerPageInput" value="10" min="0" max="100" step="1" class="w-14 text-sm font-semibold text-gray-800 bg-white border border-emerald-300 rounded px-1.5 py-1 focus:outline-none focus:border-emerald-500">
+                <button id="exportPdfBtn" disabled class="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-medium px-3 py-1.5 rounded-md shadow-sm flex items-center gap-1.5 transition text-sm">
+                    <i data-lucide="file-down" class="w-4 h-4"></i>
+                    <span>PDF保存</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- メインワークスペース -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+        
+        <!-- 左パネル：インポート済みファイルリスト（順番管理） -->
+        <aside class="w-full lg:w-72 bg-white border-b lg:border-b-0 lg:border-r border-gray-200 flex flex-col max-h-48 lg:max-h-full">
+            <div class="p-3 border-b border-gray-200 flex items-center justify-between bg-gray-50">
+                <span class="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <i data-lucide="list-ordered" class="w-4 h-4 text-indigo-600"></i>
+                    連結順 (下 → 上)
+                </span>
+                <div class="flex items-center gap-1">
+                    <button id="sortAscBtn" class="text-xs bg-white border border-gray-300 hover:bg-gray-100 px-2 py-0.5 rounded text-gray-600" title="ファイル名昇順 (1→10)">昇順</button>
+                    <button id="sortDescBtn" class="text-xs bg-white border border-gray-300 hover:bg-gray-100 px-2 py-0.5 rounded text-gray-600" title="ファイル名降順 (10→1)">降順</button>
+                    <button id="reverseOrderBtn" class="text-xs bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 px-2 py-0.5 rounded text-indigo-700 font-medium" title="現在の並び順を上下反転します">逆順</button>
+                    <button id="clearAllBtn" class="text-xs text-red-600 hover:bg-red-50 px-1.5 py-0.5 rounded" title="すべて削除">クリア</button>
+                </div>
+            </div>
+            <div id="fileListContainer" class="flex-1 overflow-y-auto p-2 space-y-1.5">
+                <!-- ファイルアイテムがここに動的に追加される -->
+                <div class="text-center text-gray-400 text-xs py-8 px-4">
+                    画像をインポートするか、「サンプル読込」を押してください。<br><br>
+                    ※リストの<strong>上にある画像ほど「下（スタート側）」</strong>に配置されます。
+                </div>
+            </div>
+            <!-- 指定ページ区間（画像番号）の自動再分割コントロール -->
+            <div id="rangeReslicePanel" class="p-2.5 border-t border-gray-200 bg-gray-50 hidden">
+                <div class="text-[11px] font-bold text-gray-700 mb-1.5 flex items-center justify-between">
+                    <span class="flex items-center gap-1">
+                        <i data-lucide="split-square-vertical" class="w-3.5 h-3.5 text-indigo-600"></i>
+                        指定ページ間を再分割
+                    </span>
+                    <span class="text-[10px] text-gray-400 font-normal">前後位置は維持</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <span class="text-xs text-gray-500">#</span>
+                    <input type="number" id="resliceStartPage" value="1" min="1" class="w-12 text-xs font-semibold text-gray-800 bg-white border border-gray-300 rounded px-1.5 py-1 text-center focus:outline-none focus:border-indigo-500" title="開始ページ番号">
+                    <span class="text-xs text-gray-500">〜 #</span>
+                    <input type="number" id="resliceEndPage" value="1" min="1" class="w-12 text-xs font-semibold text-gray-800 bg-white border border-gray-300 rounded px-1.5 py-1 text-center focus:outline-none focus:border-indigo-500" title="終了ページ番号">
+                    <button id="reslicePageRangeBtn" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium py-1 px-2 rounded transition shadow-sm whitespace-nowrap">
+                        区間再分割
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 中央パネル：連結ロール紙＆分割ライン調整エリア -->
+        <section class="flex-1 lg:w-5/12 bg-gray-100 border-b lg:border-b-0 lg:border-r border-gray-200 flex flex-col overflow-hidden relative">
+            <div class="p-2.5 bg-white border-b border-gray-200 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-gray-700 flex items-center gap-1">
+                        <i data-lucide="scissors" class="w-4 h-4 text-rose-500"></i>
+                        分割位置の調整 (ロール紙全体)
+                    </span>
+                    <span class="text-[11px] text-gray-500 hidden sm:inline">赤い線を上下にドラッグして絵が切れない位置に調整</span>
+                </div>
+                <div class="flex items-center gap-1">
+                    <button id="zoomOutStripBtn" class="p-1 hover:bg-gray-100 rounded text-gray-600" title="縮小"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+                    <span id="stripZoomText" class="text-xs font-mono text-gray-600 w-10 text-center">100%</span>
+                    <button id="zoomInStripBtn" class="p-1 hover:bg-gray-100 rounded text-gray-600" title="拡大"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+                </div>
+            </div>
+
+            <!-- ロール紙スクロールビュー -->
+            <div id="stripViewport" class="flex-1 overflow-auto p-6 bg-checker flex justify-center items-start relative">
+                <div id="stripEmptyState" class="text-center text-gray-400 my-auto">
+                    <i data-lucide="image" class="w-12 h-12 mx-auto mb-2 opacity-30"></i>
+                    <p class="text-sm">ここに連結されたロール紙が表示されます</p>
+                </div>
+                <!-- 仮想ロール紙コンテナ -->
+                <div id="stripContainer" class="relative bg-white shadow-lg hidden select-none" style="transform-origin: top center;">
+                    <!-- 画像群と分割ラインがここに描画される -->
+                </div>
+            </div>
+            
+            <!-- 操作ヒントバー -->
+            <div class="bg-indigo-900 text-indigo-100 text-xs px-3 py-1.5 flex items-center justify-between">
+                <span>💡 <strong>ヒント:</strong> 赤い分割線を上にドラッグするとその列が短くなり、残りが次の列(左)へ送られます。</span>
+                <span id="totalStats" class="font-mono">総高さ: 0px | 列数: 0</span>
+            </div>
+        </section>
+
+        <!-- 右パネル：完成プレビュー（右下から左上へ配置） -->
+        <section class="flex-1 lg:w-5/12 bg-gray-200 flex flex-col overflow-hidden">
+            <div class="p-2.5 bg-white border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-gray-700 flex items-center gap-1">
+                        <i data-lucide="layout-grid" class="w-4 h-4 text-emerald-600"></i>
+                        一覧プレビュー (右下 → 左上)
+                    </span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label class="flex items-center gap-1 text-xs text-gray-600 cursor-pointer">
+                        <input type="checkbox" id="showGuidesCheck" checked class="rounded text-indigo-600">
+                        <span>順番ガイド</span>
+                    </label>
+                    <div class="h-4 w-px bg-gray-300"></div>
+                    <!-- プレビューズーム操作 -->
+                    <div class="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded px-1 py-0.5">
+                        <button id="zoomOutPreviewBtn" class="p-1 hover:bg-gray-200 rounded text-gray-600" title="縮小"><i data-lucide="zoom-out" class="w-3.5 h-3.5"></i></button>
+                        <span id="previewZoomText" class="text-[11px] font-mono text-gray-700 w-11 text-center">全体</span>
+                        <button id="zoomInPreviewBtn" class="p-1 hover:bg-gray-200 rounded text-gray-600" title="拡大"><i data-lucide="zoom-in" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                    <button id="fitPreviewBtn" class="text-xs bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded text-gray-700 border border-gray-300">全体表示</button>
+                </div>
+            </div>
+
+            <div id="previewViewport" class="flex-1 overflow-auto p-6 bg-checker flex items-start justify-start">
+                <div id="previewEmptyState" class="text-center text-gray-400 m-auto">
+                    <i data-lucide="eye" class="w-12 h-12 mx-auto mb-2 opacity-30"></i>
+                    <p class="text-sm">ここにPDF出力される一覧プレビューが表示されます</p>
+                </div>
+                <div id="previewWrapper" class="hidden shadow-2xl bg-white p-4 rounded border border-gray-300 m-auto">
+                    <canvas id="previewCanvas" class="block"></canvas>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- カスタム通知トースト -->
+    <div id="toast" class="fixed bottom-4 right-4 bg-gray-900 text-white px-4 py-2.5 rounded-lg shadow-lg text-sm flex items-center gap-2 transform translate-y-20 opacity-0 transition-all duration-300 z-50">
+        <i data-lucide="info" class="w-4 h-4 text-indigo-400"></i>
+        <span id="toastMsg">メッセージ</span>
+    </div>
+
+    <script>
+        // アイコン初期化
+        lucide.createIcons();
+
+        // PDF.js ワーカー設定
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        // アプリケーション状態管理
+        const state = {
+            images: [],          // { id, name, img, origWidth, origHeight, scaledWidth, scaledHeight, yStart, yEnd, rowInkProfile }
+            baseWidth: 400,      // 統一する横幅基準（メモリとCanvas上限対策で適切に制限）
+            totalHeight: 0,      // 連結後の総高さ
+            targetHeight: 1200,  // 1列の最大高さ基準
+            columnGap: 20,       // 列同士の隙間
+            colsPerRow: 0,       // プレビュー上の1段あたりの最大列数（0なら横一列に全列配置）
+            pdfColsPerPage: 10,  // PDF書き出し時に1ページあたり何列ずつ分割するか（0なら全列1ページ）
+            avoidInk: true,      // 分割時に絵の線を自動検出して余白へずらすか
+            cuts: [],            // 分割点（下端=0からの距離の昇順配列）
+            stripZoom: 0.6,      // 中央ロール紙のズーム倍率
+            previewZoom: null,   // 右側プレビューのズーム倍率（nullの場合は枠内に全体フィット）
+            showGuides: true,    // プレビューにガイド枠線を表示するか
+            draggingCutIndex: null,
+            dragStartY: 0,
+            dragStartCutVal: 0
+        };
+
+        // DOM要素取得
+        const fileInput = document.getElementById('fileInput');
+        const loadSampleBtn = document.getElementById('loadSampleBtn');
+        const targetHeightInput = document.getElementById('targetHeightInput');
+        const avoidInkCheck = document.getElementById('avoidInkCheck');
+        const autoSliceBtn = document.getElementById('autoSliceBtn');
+        const gapInput = document.getElementById('gapInput');
+        const colsPerRowInput = document.getElementById('colsPerRowInput');
+        const pdfColsPerPageInput = document.getElementById('pdfColsPerPageInput');
+        const exportConfigBtn = document.getElementById('exportConfigBtn');
+        const importConfigInput = document.getElementById('importConfigInput');
+        const exportPdfBtn = document.getElementById('exportPdfBtn');
+        
+        const fileListContainer = document.getElementById('fileListContainer');
+        const sortAscBtn = document.getElementById('sortAscBtn');
+        const sortDescBtn = document.getElementById('sortDescBtn');
+        const reverseOrderBtn = document.getElementById('reverseOrderBtn');
+        const clearAllBtn = document.getElementById('clearAllBtn');
+        const rangeReslicePanel = document.getElementById('rangeReslicePanel');
+        const resliceStartPage = document.getElementById('resliceStartPage');
+        const resliceEndPage = document.getElementById('resliceEndPage');
+        const reslicePageRangeBtn = document.getElementById('reslicePageRangeBtn');
+
+        const stripViewport = document.getElementById('stripViewport');
+        const stripEmptyState = document.getElementById('stripEmptyState');
+        const stripContainer = document.getElementById('stripContainer');
+        const zoomOutStripBtn = document.getElementById('zoomOutStripBtn');
+        const zoomInStripBtn = document.getElementById('zoomInStripBtn');
+        const stripZoomText = document.getElementById('stripZoomText');
+        const totalStats = document.getElementById('totalStats');
+
+        const previewViewport = document.getElementById('previewViewport');
+        const previewEmptyState = document.getElementById('previewEmptyState');
+        const previewWrapper = document.getElementById('previewWrapper');
+        const previewCanvas = document.getElementById('previewCanvas');
+        const showGuidesCheck = document.getElementById('showGuidesCheck');
+        const zoomOutPreviewBtn = document.getElementById('zoomOutPreviewBtn');
+        const zoomInPreviewBtn = document.getElementById('zoomInPreviewBtn');
+        const previewZoomText = document.getElementById('previewZoomText');
+        const fitPreviewBtn = document.getElementById('fitPreviewBtn');
+
+        // トースト通知表示関数
+        let toastTimer = null;
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            const toastMsg = document.getElementById('toastMsg');
+            toastMsg.textContent = msg;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        // 自然順ソート比較関数 (img_2.jpg < img_10.jpg, doc_1_p02 < doc_1_p10)
+        function naturalCompare(a, b) {
+            return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        }
+
+        // ファイル読み込み処理（画像・複数ページPDF対応）
+        fileInput.addEventListener('change', async (e) => {
+            const files = Array.from(e.target.files);
+            if (files.length === 0) return;
+
+            // ファイル自体を先に自然順ソートしておく
+            files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+            showToast(`${files.length}個のファイルを解析・読み込み中...`);
+            
+            const loadedImages = [];
+            for (const file of files) {
+                try {
+                    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+                        // PDFファイルの全ページを展開
+                        const pdfPages = await loadImagesFromPdf(file, (current, total) => {
+                            showToast(`PDF展開中: ${file.name} (${current}/${total}ページ)`);
+                        });
+                        loadedImages.push(...pdfPages);
+                    } else {
+                        // 通常の画像ファイル
+                        const img = await loadImageFromFile(file);
+                        loadedImages.push({
+                            id: crypto.randomUUID(),
+                            name: file.name,
+                            img: img,
+                            origWidth: img.naturalWidth,
+                            origHeight: img.naturalHeight
+                        });
+                    }
+                } catch (err) {
+                    console.error('ファイル読込エラー:', file.name, err);
+                    showToast(`エラー: ${file.name} の読み込みに失敗しました`);
+                }
+            }
+
+            // ファイル名＋ページ番号順で自然順ソートして追加
+            loadedImages.sort(naturalCompare);
+            state.images.push(...loadedImages);
+            
+            recalculateLayout(true);
+            fileInput.value = '';
+            showToast(`合計 ${loadedImages.length} ページ分の画像を追加しました！`);
+        });
+
+        // PDFファイルを1ページずつ画像(Imageオブジェクト)に変換する関数
+        async function loadImagesFromPdf(file, onProgress) {
+            const arrayBuffer = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            const totalPages = pdf.numPages;
+            const pageImages = [];
+            const baseName = file.name.replace(/\.pdf$/i, '');
+            const padDigits = Math.max(2, String(totalPages).length);
+
+            for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+                if (onProgress) onProgress(pageNum, totalPages);
+
+                const page = await pdf.getPage(pageNum);
+                // 画質を保つため2倍スケールでレンダリング（重すぎる場合は1.5などに調整可）
+                const scale = 2.0;
+                const viewport = page.getViewport({ scale });
+
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.floor(viewport.width);
+                canvas.height = Math.floor(viewport.height);
+                const ctx = canvas.getContext('2d');
+
+                // 背景を白で塗る（透過PDF対策）
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                await page.render({
+                    canvasContext: ctx,
+                    viewport: viewport
+                }).promise;
+
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+                const img = await new Promise((resolve, reject) => {
+                    const image = new Image();
+                    image.onload = () => resolve(image);
+                    image.onerror = reject;
+                    image.src = dataUrl;
+                });
+
+                const pageStr = String(pageNum).padStart(padDigits, '0');
+                pageImages.push({
+                    id: crypto.randomUUID(),
+                    name: `${baseName}_p${pageStr}.jpg`,
+                    img: img,
+                    origWidth: img.naturalWidth,
+                    origHeight: img.naturalHeight
+                });
+            }
+
+            return pageImages;
+        }
+
+        function loadImageFromFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = reject;
+                    img.src = e.target.result;
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // サンプル画像生成（テスト用：様々な高さの絵しりとりを模擬）
+        loadSampleBtn.addEventListener('click', async () => {
+            showToast('サンプルの絵しりとりロールを生成中...');
+            state.images = [];
+            
+            const words = [
+                ['りんご', 'ゴリラ', 'ラッパ', 'パンツ', '積み木', 'キリン'],
+                ['ンジャメナ', 'ナマズ', 'ズボン', 'ンゴロンゴロ', 'ロボット', 'トマト', 'トランプ'],
+                ['プリン', 'ンーと…船！', 'ネコ', 'コマ', 'マイク', 'スイカ', 'カラス'],
+                ['スズメ', 'メガネ', 'ネクタイ', 'イルカ', 'カメラ', 'ライオン']
+            ];
+
+            for (let sheetIdx = 0; sheetIdx < words.length; sheetIdx++) {
+                const sheetWords = words[sheetIdx];
+                // 各絵の高さがランダムに異なる縦長キャンバスを作成
+                const itemHeights = sheetWords.map(() => Math.floor(180 + Math.random() * 140));
+                const totalH = itemHeights.reduce((a, b) => a + b, 0);
+                const w = 400;
+
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = totalH;
+                const ctx = canvas.getContext('2d');
+
+                // ロール紙背景
+                ctx.fillStyle = '#fffdf9';
+                ctx.fillRect(0, 0, w, totalH);
+                
+                // 左右のロール紙フチ線
+                ctx.strokeStyle = '#e5e7eb';
+                ctx.lineWidth = 4;
+                ctx.strokeRect(2, 0, w - 4, totalH);
+
+                // 下から上に向かって絵を描画
+                let currentBottomY = totalH;
+                sheetWords.forEach((word, idx) => {
+                    const h = itemHeights[idx];
+                    const topY = currentBottomY - h;
+
+                    // 絵の枠（薄い点線）
+                    ctx.save();
+                    ctx.strokeStyle = '#cbd5e1';
+                    ctx.setLineDash([5, 5]);
+                    ctx.strokeRect(15, topY + 10, w - 30, h - 20);
+                    ctx.restore();
+
+                    // 絵のイラスト風図形
+                    const centerX = w / 2;
+                    const centerY = topY + h / 2 - 10;
+                    const hue = ((sheetIdx * 7 + idx) * 47) % 360;
+                    
+                    ctx.fillStyle = `hsla(${hue}, 70%, 85%, 1)`;
+                    ctx.strokeStyle = `hsla(${hue}, 60%, 40%, 1)`;
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(centerX, centerY, Math.min(w, h) * 0.25, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // 単語と順番ラベル
+                    ctx.fillStyle = '#1e293b';
+                    ctx.font = 'bold 22px "Noto Sans JP", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(word, centerX, centerY + 8);
+
+                    ctx.fillStyle = '#64748b';
+                    ctx.font = '12px sans-serif';
+                    ctx.fillText(`No.${sheetIdx * 6 + idx + 1} (下から上へ↑)`, centerX, currentBottomY - 16);
+
+                    currentBottomY = topY;
+                });
+
+                const img = new Image();
+                await new Promise(r => {
+                    img.onload = r;
+                    img.src = canvas.toDataURL('image/png');
+                });
+
+                state.images.push({
+                    id: crypto.randomUUID(),
+                    name: `scan_roll_0${sheetIdx + 1}.png`,
+                    img: img,
+                    origWidth: w,
+                    origHeight: totalH
+                });
+            }
+
+            state.targetHeight = 950;
+            targetHeightInput.value = 950;
+            recalculateLayout(true);
+            showToast('サンプルデータを読み込みました！赤線をドラッグして調整できます');
+        });
+
+        // 全体再計算
+        function recalculateLayout(resetCuts = false) {
+            if (state.images.length === 0) {
+                state.totalHeight = 0;
+                state.cuts = [];
+                renderFileList();
+                renderStrip();
+                renderPreview();
+                exportPdfBtn.disabled = true;
+                exportConfigBtn.disabled = true;
+                return;
+            }
+
+            exportPdfBtn.disabled = false;
+            exportConfigBtn.disabled = false;
+
+            // 横幅を最大600px以内に正規化（大量ページ読み込み時のメモリ・Canvas上限超過を防止）
+            state.baseWidth = Math.min(600, state.images[0].origWidth);
+            
+            let accumulatedY = 0; // 下端(0)からの累積高さ
+            state.images.forEach(item => {
+                const scale = state.baseWidth / item.origWidth;
+                item.scaledWidth = state.baseWidth;
+                item.scaledHeight = Math.round(item.origHeight * scale);
+                item.yStart = accumulatedY;
+                item.yEnd = accumulatedY + item.scaledHeight;
+                accumulatedY = item.yEnd;
+
+                // 各行ごとの「濃いピクセル（絵の線）の数」プロファイルを事前解析（キャッシュ）
+                if (!item.rowInkProfile || item.rowInkProfile.length !== item.scaledHeight) {
+                    item.rowInkProfile = analyzeImageInkProfile(item);
+                }
+            });
+
+            state.totalHeight = accumulatedY;
+
+            if (resetCuts || state.cuts.length === 0) {
+                generateAutoCuts();
+            } else {
+                // 既存のカットが総高さを超えていたら調整
+                state.cuts = state.cuts.filter(c => c < state.totalHeight - 20);
+            }
+
+            renderFileList();
+            renderStrip();
+            renderPreview();
+        }
+
+        // 画像の各水平ライン（下端=0 〜 上端=scaledHeight-1）にある濃いピクセル数を解析
+        function analyzeImageInkProfile(item) {
+            const w = item.scaledWidth;
+            const h = item.scaledHeight;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(item.img, 0, 0, w, h);
+
+            const imgData = ctx.getImageData(0, 0, w, h).data;
+            const profile = new Uint16Array(h);
+
+            // 左右端5%はロール紙のフチ線やスキャン影が入ることがあるため除外して中央90%を検査
+            const marginX = Math.floor(w * 0.05);
+            const scanStartX = marginX;
+            const scanEndX = w - marginX;
+
+            for (let topY = 0; topY < h; topY++) {
+                let darkCount = 0;
+                const rowOffset = topY * w * 4;
+                for (let x = scanStartX; x < scanEndX; x++) {
+                    const idx = rowOffset + x * 4;
+                    const r = imgData[idx];
+                    const g = imgData[idx + 1];
+                    const b = imgData[idx + 2];
+                    // 明度（輝度）を計算：暗い線（黒・濃い色）を検出（0〜255のうち195未満を線とみなす）
+                    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+                    if (luminance < 195) {
+                        darkCount++;
+                    }
+                }
+                // ロール紙座標（下端=0）のインデックスに格納
+                const bottomY = (h - 1) - topY;
+                profile[bottomY] = darkCount;
+            }
+            return profile;
+        }
+
+        // ロール紙全体のY座標（下端=0）における濃いピクセル数を取得
+        function getDarkPixelCountAtRollY(rollY) {
+            const y = Math.floor(rollY);
+            if (y < 0 || y >= state.totalHeight) return 0;
+
+            for (let i = 0; i < state.images.length; i++) {
+                const item = state.images[i];
+                if (y >= item.yStart && y < item.yEnd) {
+                    const localY = y - item.yStart;
+                    return item.rowInkProfile ? (item.rowInkProfile[localY] || 0) : 0;
+                }
+            }
+            return 0;
+        }
+
+        // 候補位置 candidateY から下方向（minY側）へスキャンし、絵の線がない空白位置を探索する
+        function findCleanCutY(candidateY, minY) {
+            if (!state.avoidInk) return candidateY;
+
+            const startY = Math.floor(candidateY);
+            // 最大で候補位置から450px下（または前のカットの80px上）まで探索
+            const searchLimitY = Math.max(Math.floor(minY) + 80, startY - 450);
+            if (startY <= searchLimitY) return candidateY;
+
+            // 横幅の約1.2%（例: 幅400pxなら5ピクセル）以上濃い点があれば「線がある」と判定
+            const inkThreshold = Math.max(4, Math.floor(state.baseWidth * 0.012));
+            // 連続して何px以上の空白行があれば「安全な余白」とみなすか
+            const requiredCleanBand = 8;
+
+            // まず現在の candidateY 付近（±3px）がすでに完全に空白ならそのまま採用
+            let initialClean = true;
+            for (let dy = -3; dy <= 3; dy++) {
+                if (getDarkPixelCountAtRollY(startY + dy) > inkThreshold) {
+                    initialClean = false;
+                    break;
+                }
+            }
+            if (initialClean) return candidateY;
+
+            // 候補位置から下（前の列が短くなる方向）へ1pxずつ探索
+            let consecutiveClean = 0;
+            for (let y = startY; y >= searchLimitY; y--) {
+                const darkPixels = getDarkPixelCountAtRollY(y);
+                if (darkPixels <= inkThreshold) {
+                    consecutiveClean++;
+                    if (consecutiveClean >= requiredCleanBand) {
+                        // 連続空白帯の少し上側（絵の直下付近）に分割線を配置
+                        return y + Math.floor(requiredCleanBand / 2);
+                    }
+                } else {
+                    consecutiveClean = 0;
+                }
+            }
+
+            // 探索範囲内で空白が見つからなかった場合は、最も濃いピクセルが少なかった行を採用
+            let bestY = startY;
+            let minInk = Infinity;
+            for (let y = startY; y >= searchLimitY; y--) {
+                const darkPixels = getDarkPixelCountAtRollY(y);
+                if (darkPixels < minInk) {
+                    minInk = darkPixels;
+                    bestY = y;
+                }
+            }
+            return bestY;
+        }
+
+        // 指定した縦幅で自動分割点を生成
+        function generateAutoCuts() {
+            state.cuts = [];
+            let prevCutY = 0;
+            while (prevCutY + state.targetHeight < state.totalHeight - 30) {
+                const candidateY = prevCutY + state.targetHeight;
+                const actualCutY = findCleanCutY(candidateY, prevCutY);
+                state.cuts.push(actualCutY);
+                prevCutY = actualCutY;
+            }
+        }
+
+        // 指定したロール紙Y座標区間 [rangeStartY, rangeEndY] のみ自動再分割する（前後のカットは保持）
+        function resliceBetweenY(rangeStartY, rangeEndY) {
+            if (state.images.length === 0) return;
+
+            const safeStart = Math.max(0, Math.min(rangeStartY, state.totalHeight));
+            const safeEnd = Math.max(safeStart, Math.min(rangeEndY, state.totalHeight));
+            if (safeEnd - safeStart < 30) return;
+
+            // 指定区間の「厳密に内側」にある既存カットだけを除外（境界線そのものは維持）
+            const margin = 15;
+            const keptBefore = state.cuts.filter(c => c <= safeStart + margin);
+            const keptAfter = state.cuts.filter(c => c >= safeEnd - margin);
+
+            const baseStart = keptBefore.length > 0 ? keptBefore[keptBefore.length - 1] : safeStart;
+            const baseEnd = keptAfter.length > 0 ? keptAfter[0] : safeEnd;
+
+            // baseStart から baseEnd の間を指定高さ刻み（＋絵の自動回避）で再分割
+            const newCuts = [];
+            let prevY = baseStart;
+            while (prevY + state.targetHeight < baseEnd - 30) {
+                const candidateY = prevY + state.targetHeight;
+                const actualCutY = findCleanCutY(candidateY, prevY);
+                if (actualCutY >= baseEnd - 30) break;
+                newCuts.push(actualCutY);
+                prevY = actualCutY;
+            }
+
+            state.cuts = [...keptBefore, ...newCuts, ...keptAfter];
+            renderStrip();
+            renderPreview();
+        }
+
+        // 左パネル：ファイルリスト描画
+        function renderFileList() {
+            fileListContainer.innerHTML = '';
+            if (state.images.length === 0) {
+                rangeReslicePanel.classList.add('hidden');
+                fileListContainer.innerHTML = `
+                    <div class="text-center text-gray-400 text-xs py-8 px-4">
+                        画像をインポートするか、「サンプル読込」を押してください。<br><br>
+                        ※リストの<strong>上にある画像ほど「下（スタート側）」</strong>に配置されます。
+                    </div>`;
+                return;
+            }
+
+            // 区間再分割パネルを表示し、最大ページ数を反映
+            rangeReslicePanel.classList.remove('hidden');
+            const maxPage = state.images.length;
+            resliceStartPage.max = maxPage;
+            resliceEndPage.max = maxPage;
+            if (parseInt(resliceStartPage.value, 10) > maxPage) resliceStartPage.value = 1;
+            if (parseInt(resliceEndPage.value, 10) > maxPage || parseInt(resliceEndPage.value, 10) < 1) {
+                resliceEndPage.value = maxPage;
+            }
+
+            state.images.forEach((item, index) => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center gap-2 bg-gray-50 hover:bg-indigo-50/50 border border-gray-200 p-2 rounded-lg text-xs transition group';
+                div.innerHTML = `
+                    <span class="bg-indigo-100 text-indigo-700 font-bold px-1.5 py-0.5 rounded text-[10px]">${index + 1}</span>
+                    <img src="${item.img.src}" class="w-8 h-10 object-cover rounded border border-gray-300 bg-white">
+                    <div class="flex-1 min-w-0">
+                        <p class="font-medium text-gray-800 truncate" title="${item.name}">${item.name}</p>
+                        <p class="text-[10px] text-gray-500">${item.scaledWidth}×${item.scaledHeight}px</p>
+                    </div>
+                    <div class="flex flex-col gap-0.5">
+                        <button class="move-up p-0.5 hover:bg-gray-200 rounded text-gray-600 disabled:opacity-30" ${index === 0 ? 'disabled' : ''} title="上へ（より下側に配置）">
+                            <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <button class="move-down p-0.5 hover:bg-gray-200 rounded text-gray-600 disabled:opacity-30" ${index === state.images.length - 1 ? 'disabled' : ''} title="下へ（より上側に配置）">
+                            <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                    <button class="delete-btn p-1 hover:bg-red-100 text-gray-400 hover:text-red-600 rounded transition" title="削除">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                `;
+
+                div.querySelector('.move-up').addEventListener('click', () => {
+                    if (index > 0) {
+                        [state.images[index - 1], state.images[index]] = [state.images[index], state.images[index - 1]];
+                        recalculateLayout(false);
+                    }
+                });
+
+                div.querySelector('.move-down').addEventListener('click', () => {
+                    if (index < state.images.length - 1) {
+                        [state.images[index + 1], state.images[index]] = [state.images[index], state.images[index + 1]];
+                        recalculateLayout(false);
+                    }
+                });
+
+                div.querySelector('.delete-btn').addEventListener('click', () => {
+                    state.images.splice(index, 1);
+                    recalculateLayout(false);
+                });
+
+                fileListContainer.appendChild(div);
+            });
+            lucide.createIcons();
+        }
+
+        // 中央パネル：連結ロール紙＆分割ライン描画
+        function renderStrip() {
+            if (state.images.length === 0) {
+                stripContainer.classList.add('hidden');
+                stripEmptyState.classList.remove('hidden');
+                totalStats.textContent = '総高さ: 0px | 列数: 0';
+                return;
+            }
+
+            stripEmptyState.classList.add('hidden');
+            stripContainer.classList.remove('hidden');
+
+            // ズーム適用
+            const zoom = state.stripZoom;
+            stripZoomText.textContent = `${Math.round(zoom * 100)}%`;
+
+            const displayW = state.baseWidth * zoom;
+            const displayH = state.totalHeight * zoom;
+
+            stripContainer.style.width = `${displayW}px`;
+            stripContainer.style.height = `${displayH}px`;
+            stripContainer.innerHTML = '';
+
+            // 1. 画像を配置（DOMのtopは上からなので、yEndを使って反転配置）
+            state.images.forEach((item, idx) => {
+                const imgEl = document.createElement('img');
+                imgEl.src = item.img.src;
+                imgEl.className = 'absolute left-0 w-full pointer-events-none block';
+                const topPx = (state.totalHeight - item.yEnd) * zoom;
+                const heightPx = item.scaledHeight * zoom;
+                imgEl.style.top = `${topPx}px`;
+                imgEl.style.height = `${heightPx}px`;
+                stripContainer.appendChild(imgEl);
+
+                // 画像の継ぎ目バッジ
+                const badge = document.createElement('div');
+                badge.className = 'absolute left-1 bg-black/60 text-white text-[10px] px-1.5 py-0.5 rounded pointer-events-none';
+                badge.style.top = `${topPx + 4}px`;
+                badge.textContent = `#${idx + 1} ${item.name}`;
+                stripContainer.appendChild(badge);
+            });
+
+            // 2. 分割ライン（赤いカット線）の描画
+            state.cuts.forEach((cutY, idx) => {
+                // cutYは下からの距離。DOM上のtop位置に変換
+                const lineTop = (state.totalHeight - cutY) * zoom;
+                
+                // この列の高さ計算
+                const prevCut = idx === 0 ? 0 : state.cuts[idx - 1];
+                const sliceHeight = Math.round(cutY - prevCut);
+                const isOver = sliceHeight > state.targetHeight;
+
+                const lineWrapper = document.createElement('div');
+                lineWrapper.className = 'cut-line-handle absolute left-0 w-full flex items-center group z-20';
+                lineWrapper.style.top = `${lineTop - 12}px`; // 当たり判定を上下に広げる
+                lineWrapper.style.height = '24px';
+
+                lineWrapper.innerHTML = `
+                    <!-- 赤い実線 -->
+                    <div class="w-full h-0.5 ${isOver ? 'bg-amber-500' : 'bg-rose-600'} shadow-[0_0_4px_rgba(225,29,72,0.8)] group-hover:h-1 transition-all"></div>
+                    
+                    <!-- 左側：列情報ラベル -->
+                    <div class="absolute -left-2 -translate-x-full bg-rose-600 text-white text-[11px] font-bold px-2 py-0.5 rounded shadow whitespace-nowrap flex items-center gap-1">
+                        <span>第${idx + 1}列の終端</span>
+                        <span class="bg-white/20 px-1 rounded text-[10px]">高さ: ${sliceHeight}px</span>
+                    </div>
+
+                    <!-- 右側：操作ハンドル＆ここから先を再分割ボタン -->
+                    <div class="absolute right-1 flex items-center gap-1">
+                        <button class="reslice-after-btn bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md flex items-center gap-0.5 transition cursor-pointer" title="第${idx + 1}列までの位置は固定したまま、ここから先の列だけを基準高さで自動再分割します">
+                            <i data-lucide="rotate-cw" class="w-2.5 h-2.5"></i>
+                            <span>ここから先を再分割</span>
+                        </button>
+                        <div class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-0.5 rounded-full shadow-md flex items-center gap-1 cursor-ns-resize">
+                            <i data-lucide="move-vertical" class="w-3 h-3"></i>
+                            <span class="text-[10px] font-bold">調整</span>
+                        </div>
+                    </div>
+                `;
+
+                // 「ここから先を再分割」ボタンのクリック処理（ドラッグ開始と競合しないようstopPropagation）
+                const resliceAfterBtn = lineWrapper.querySelector('.reslice-after-btn');
+                resliceAfterBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+                resliceAfterBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+                resliceAfterBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    resliceBetweenY(cutY, state.totalHeight);
+                    showToast(`第${idx + 2}列目以降を高さ ${state.targetHeight}px で自動再分割しました`);
+                });
+
+                // マウス＆タッチドラッグイベント
+                const startDrag = (clientY) => {
+                    state.draggingCutIndex = idx;
+                    state.dragStartY = clientY;
+                    state.dragStartCutVal = cutY;
+                    document.body.style.cursor = 'ns-resize';
+                };
+
+                lineWrapper.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    startDrag(e.clientY);
+                });
+
+                lineWrapper.addEventListener('touchstart', (e) => {
+                    if (e.touches.length === 1) {
+                        startDrag(e.touches[0].clientY);
+                    }
+                }, { passive: true });
+
+                stripContainer.appendChild(lineWrapper);
+            });
+
+            // スタート地点（一番下）のラベル
+            const startLabel = document.createElement('div');
+            startLabel.className = 'absolute bottom-2 right-2 bg-indigo-600 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow pointer-events-none';
+            startLabel.textContent = '▲ スタート（一番下）';
+            stripContainer.appendChild(startLabel);
+
+            // ゴール地点（一番上）のラベル
+            const endLabel = document.createElement('div');
+            endLabel.className = 'absolute top-2 right-2 bg-emerald-600 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow pointer-events-none';
+            endLabel.textContent = '▼ ゴール（一番上）';
+            stripContainer.appendChild(endLabel);
+
+            totalStats.textContent = `総高さ: ${state.totalHeight}px | 列数: ${state.cuts.length + 1}列`;
+            lucide.createIcons();
+        }
+
+        // ドラッグ中のカットライン移動処理
+        function handleDragMove(clientY) {
+            if (state.draggingCutIndex === null) return;
+
+            // 画面上で下にドラッグするとdeltaYは正。ロール紙座標(下から上)では減算になる
+            const deltaScreenY = clientY - state.dragStartY;
+            const deltaRollY = -Math.round(deltaScreenY / state.stripZoom);
+
+            const idx = state.draggingCutIndex;
+            const minBound = (idx === 0 ? 50 : state.cuts[idx - 1] + 50);
+            const maxBound = (idx === state.cuts.length - 1 ? state.totalHeight - 50 : state.cuts[idx + 1] - 50);
+
+            let newCutVal = state.dragStartCutVal + deltaRollY;
+            newCutVal = Math.max(minBound, Math.min(maxBound, newCutVal));
+
+            state.cuts[idx] = newCutVal;
+
+            // 最後のカットラインが動いた場合、残りの高さに応じて最終列のさらに次の分割が必要か自動調整
+            const lastCut = state.cuts[state.cuts.length - 1];
+            if (state.totalHeight - lastCut > state.targetHeight + 50) {
+                // 後ろに新しいカットを追加
+                state.cuts.push(lastCut + state.targetHeight);
+            } else if (state.cuts.length > 1 && state.totalHeight - state.cuts[state.cuts.length - 2] <= state.targetHeight) {
+                // 最後のカットが不要になったら削除（ドラッグ中のインデックス以外）
+                if (state.draggingCutIndex !== state.cuts.length - 1) {
+                    state.cuts.pop();
+                }
+            }
+
+            renderStrip();
+            renderPreview();
+        }
+
+        function handleDragEnd() {
+            if (state.draggingCutIndex !== null) {
+                state.draggingCutIndex = null;
+                document.body.style.cursor = '';
+                // 末尾の余分な分割を再整理
+                const lastCut = state.cuts[state.cuts.length - 1];
+                if (state.totalHeight - lastCut < 30) {
+                    state.cuts.pop();
+                    renderStrip();
+                    renderPreview();
+                }
+            }
+        }
+
+        window.addEventListener('mousemove', (e) => handleDragMove(e.clientY));
+        window.addEventListener('mouseup', handleDragEnd);
+        window.addEventListener('touchmove', (e) => {
+            if (state.draggingCutIndex !== null && e.touches.length === 1) {
+                handleDragMove(e.touches[0].clientY);
+            }
+        }, { passive: true });
+        window.addEventListener('touchend', handleDragEnd);
+
+        // スライス区間リストを取得するヘルパー
+        function getSlices() {
+            const slices = [];
+            let prevY = 0;
+            for (let i = 0; i < state.cuts.length; i++) {
+                slices.push({ yStart: prevY, yEnd: state.cuts[i], height: state.cuts[i] - prevY });
+                prevY = state.cuts[i];
+            }
+            if (prevY < state.totalHeight) {
+                slices.push({ yStart: prevY, yEnd: state.totalHeight, height: state.totalHeight - prevY });
+            }
+            return slices;
+        }
+
+        // 右パネル：完成プレビュー描画（右下から左上へ、指定列数で上段へ折り返し）
+        function renderPreview() {
+            if (state.images.length === 0) {
+                previewWrapper.classList.add('hidden');
+                previewEmptyState.classList.remove('hidden');
+                return;
+            }
+
+            previewEmptyState.classList.add('hidden');
+            previewWrapper.classList.remove('hidden');
+
+            const slices = getSlices();
+            const totalCols = slices.length;
+            const colsPerRow = (state.colsPerRow && state.colsPerRow > 0) ? Math.min(state.colsPerRow, totalCols) : totalCols;
+            const numRows = Math.ceil(totalCols / colsPerRow);
+
+            const colWidth = state.baseWidth;
+            const gap = state.columnGap;
+            const rowGap = gap * 2; // 段と段の間の余白
+
+            // 1段の高さは、基準高さまたは実際のスライス最大高さの大きい方
+            const maxSliceHeight = Math.max(...slices.map(s => s.height), state.targetHeight);
+            const rawWidth = colsPerRow * colWidth + Math.max(0, colsPerRow - 1) * gap;
+            const rawHeight = numRows * maxSliceHeight + Math.max(0, numRows - 1) * rowGap;
+
+            // ブラウザのCanvas最大サイズ制限（16,384px / 総ピクセル数）を超えないよう安全スケールを計算
+            const MAX_CANVAS_DIM = 14000;
+            const MAX_CANVAS_AREA = 60000000; // 約6000万ピクセル上限
+            let renderScale = 1.0;
+            if (rawWidth > MAX_CANVAS_DIM || rawHeight > MAX_CANVAS_DIM) {
+                renderScale = Math.min(MAX_CANVAS_DIM / rawWidth, MAX_CANVAS_DIM / rawHeight);
+            }
+            if (rawWidth * rawHeight * renderScale * renderScale > MAX_CANVAS_AREA) {
+                renderScale = Math.min(renderScale, Math.sqrt(MAX_CANVAS_AREA / (rawWidth * rawHeight)));
+            }
+
+            const canvasWidth = Math.max(1, Math.floor(rawWidth * renderScale));
+            const canvasHeight = Math.max(1, Math.floor(rawHeight * renderScale));
+
+            previewCanvas.width = canvasWidth;
+            previewCanvas.height = canvasHeight;
+            const ctx = previewCanvas.getContext('2d');
+
+            // スケール適用
+            ctx.save();
+            ctx.scale(renderScale, renderScale);
+
+            // 背景白塗り
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, rawWidth, rawHeight);
+
+            // 各列を描画（slice[0]が「一番下の段の一番右の列」からスタートし、左へ進み、段が終わると1つ上の段の右端へ）
+            slices.forEach((slice, colIdx) => {
+                const rowIdxFromBottom = Math.floor(colIdx / colsPerRow);
+                const colIdxInRowFromRight = colIdx % colsPerRow;
+
+                // 右から左へ配置するためのX座標
+                const colIdxFromLeft = (colsPerRow - 1) - colIdxInRowFromRight;
+                const destX = colIdxFromLeft * (colWidth + gap);
+
+                // 下の段から上の段へ配置するためのY座標
+                const rowIdxFromTop = (numRows - 1) - rowIdxFromBottom;
+                const rowTopY = rowIdxFromTop * (maxSliceHeight + rowGap);
+                const destBottomY = rowTopY + maxSliceHeight;
+                const destTopY = destBottomY - slice.height;
+
+                // 列の背景枠（薄いグレー）
+                ctx.fillStyle = '#fafafa';
+                ctx.fillRect(destX, rowTopY, colWidth, maxSliceHeight);
+
+                // このスライス区間 [slice.yStart, slice.yEnd] に重なる画像を切り出して描画
+                state.images.forEach(item => {
+                    const overlapStart = Math.max(slice.yStart, item.yStart);
+                    const overlapEnd = Math.min(slice.yEnd, item.yEnd);
+
+                    if (overlapStart < overlapEnd) {
+                        const overlapHeight = overlapEnd - overlapStart;
+                        
+                        // 元画像内の切り出し座標（元画像は上からY=0なので反転変換）
+                        const scaleToOrig = item.origWidth / item.scaledWidth;
+                        const srcYFromBottom = overlapStart - item.yStart;
+                        const srcYFromTop = item.scaledHeight - (srcYFromBottom + overlapHeight);
+
+                        const sy = srcYFromTop * scaleToOrig;
+                        const sh = overlapHeight * scaleToOrig;
+
+                        // 出力先キャンバスでのY座標
+                        const offsetFromSliceBottom = overlapStart - slice.yStart;
+                        const dy = destBottomY - (offsetFromSliceBottom + overlapHeight);
+
+                        ctx.drawImage(
+                            item.img,
+                            0, sy, item.origWidth, sh,
+                            destX, dy, colWidth, overlapHeight
+                        );
+                    }
+                });
+
+                // 順番ガイド表示（オプション）
+                if (state.showGuides) {
+                    ctx.save();
+                    // 列の枠線
+                    ctx.strokeStyle = 'rgba(99, 102, 241, 0.4)';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(destX, destTopY, colWidth, slice.height);
+
+                    // 列番号バッジ（下部に表示）
+                    ctx.fillStyle = 'rgba(79, 70, 229, 0.85)';
+                    ctx.fillRect(destX + 8, destBottomY - 32, 85, 24);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 13px sans-serif';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(`第${colIdx + 1}列 ↑`, destX + 16, destBottomY - 15);
+                    ctx.restore();
+                }
+            });
+
+            ctx.restore();
+            applyPreviewZoom();
+        }
+
+        // プレビューの表示ズーム倍率を適用
+        function applyPreviewZoom() {
+            if (state.images.length === 0 || previewCanvas.width === 0) return;
+
+            if (state.previewZoom === null) {
+                // 全体表示（ビューポート幅にフィット）
+                previewCanvas.style.width = '';
+                previewCanvas.style.height = '';
+                previewCanvas.classList.add('max-w-full', 'h-auto');
+                previewZoomText.textContent = '全体';
+            } else {
+                // 指定倍率で拡大・縮小表示
+                previewCanvas.classList.remove('max-w-full', 'h-auto');
+                const dispW = Math.round(previewCanvas.width * state.previewZoom);
+                const dispH = Math.round(previewCanvas.height * state.previewZoom);
+                previewCanvas.style.width = `${dispW}px`;
+                previewCanvas.style.height = `${dispH}px`;
+                previewZoomText.textContent = `${Math.round(state.previewZoom * 100)}%`;
+            }
+        }
+
+        // 現在の表示幅から実倍率を計算するヘルパー
+        function getCurrentEffectivePreviewZoom() {
+            if (state.previewZoom !== null) return state.previewZoom;
+            const rect = previewCanvas.getBoundingClientRect();
+            return rect.width > 0 ? rect.width / previewCanvas.width : 0.25;
+        }
+
+        // 指定したスライス配列（1ページ分）を高解像度（100%原寸スケール）のキャンバスに描画して返す
+        function renderHighResPageCanvas(pageSlices, maxSliceHeight) {
+            const colsCount = pageSlices.length;
+            const colWidth = state.baseWidth;
+            const gap = state.columnGap;
+
+            const pageWidth = colsCount * colWidth + Math.max(0, colsCount - 1) * gap;
+            const pageHeight = maxSliceHeight;
+
+            // 万が一1ページあたりの指定列数が多すぎてブラウザ上限を超える場合のみ安全スケールを適用
+            const MAX_CANVAS_DIM = 14000;
+            let scale = 1.0;
+            if (pageWidth > MAX_CANVAS_DIM || pageHeight > MAX_CANVAS_DIM) {
+                scale = Math.min(MAX_CANVAS_DIM / pageWidth, MAX_CANVAS_DIM / pageHeight);
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.floor(pageWidth * scale));
+            canvas.height = Math.max(1, Math.floor(pageHeight * scale));
+            const ctx = canvas.getContext('2d');
+
+            ctx.save();
+            ctx.scale(scale, scale);
+
+            // 背景白塗り
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, pageWidth, pageHeight);
+
+            // pageSlices[0]がページ内の右端、左に向かって順番に配置
+            pageSlices.forEach((slice, idxInPage) => {
+                const colIdxFromLeft = (colsCount - 1) - idxInPage;
+                const destX = colIdxFromLeft * (colWidth + gap);
+                const destBottomY = pageHeight;
+
+                // 列の背景枠
+                ctx.fillStyle = '#fafafa';
+                ctx.fillRect(destX, 0, colWidth, pageHeight);
+
+                state.images.forEach(item => {
+                    const overlapStart = Math.max(slice.yStart, item.yStart);
+                    const overlapEnd = Math.min(slice.yEnd, item.yEnd);
+
+                    if (overlapStart < overlapEnd) {
+                        const overlapHeight = overlapEnd - overlapStart;
+                        const scaleToOrig = item.origWidth / item.scaledWidth;
+                        const srcYFromBottom = overlapStart - item.yStart;
+                        const srcYFromTop = item.scaledHeight - (srcYFromBottom + overlapHeight);
+
+                        const sy = srcYFromTop * scaleToOrig;
+                        const sh = overlapHeight * scaleToOrig;
+
+                        const offsetFromSliceBottom = overlapStart - slice.yStart;
+                        const dy = destBottomY - (offsetFromSliceBottom + overlapHeight);
+
+                        ctx.drawImage(
+                            item.img,
+                            0, sy, item.origWidth, sh,
+                            destX, dy, colWidth, overlapHeight
+                        );
+                    }
+                });
+            });
+
+            ctx.restore();
+            return canvas;
+        }
+
+        // PDF保存処理（画質劣化を防ぐため指定列数ごとに複数ページへ分割し、100%高画質で出力）
+        exportPdfBtn.addEventListener('click', async () => {
+            if (state.images.length === 0) return;
+
+            const slices = getSlices();
+            const totalCols = slices.length;
+            const colsPerPage = (state.pdfColsPerPage && state.pdfColsPerPage > 0)
+                ? Math.min(state.pdfColsPerPage, totalCols)
+                : totalCols;
+
+            // 全列を colsPerPage 列ずつのチャンク（ページ）に分割（第1列目＝スタート側が1ページ目）
+            const pageChunks = [];
+            for (let i = 0; i < totalCols; i += colsPerPage) {
+                pageChunks.push(slices.slice(i, i + colsPerPage));
+            }
+
+            const maxSliceHeight = Math.max(...slices.map(s => s.height), state.targetHeight);
+            showToast(`高画質PDFを生成中...（全 ${pageChunks.length} ページに分割）`);
+
+            // UI描画の更新を待つために少し待機
+            await new Promise(r => setTimeout(r, 30));
+
+            try {
+                const { jsPDF } = window.jspdf;
+                let pdf = null;
+
+                for (let pIdx = 0; pIdx < pageChunks.length; pIdx++) {
+                    const chunk = pageChunks[pIdx];
+                    const pageCanvas = renderHighResPageCanvas(chunk, maxSliceHeight);
+                    const imgData = pageCanvas.toDataURL('image/jpeg', 0.95);
+                    const w = pageCanvas.width;
+                    const h = pageCanvas.height;
+                    const orientation = w > h ? 'l' : 'p';
+
+                    if (pIdx === 0) {
+                        pdf = new jsPDF({
+                            orientation: orientation,
+                            unit: 'pt',
+                            format: [w, h],
+                            compress: true
+                        });
+                    } else {
+                        pdf.addPage([w, h], orientation);
+                    }
+
+                    pdf.addImage(imgData, 'JPEG', 0, 0, w, h);
+                }
+
+                const timestamp = new Date().toISOString().slice(0, 10);
+                pdf.save(`eshiritori_ichiran_${timestamp}.pdf`);
+                showToast(`全 ${pageChunks.length} ページの高画質PDFを保存しました！`);
+            } catch (err) {
+                console.error('PDF出力エラー:', err);
+                showToast('PDFの生成に失敗しました');
+            }
+        });
+
+        // 調整結果（分割位置・並び順・レイアウト設定）のJSONエクスポート
+        exportConfigBtn.addEventListener('click', () => {
+            if (state.images.length === 0) return;
+
+            const configData = {
+                version: 1,
+                exportedAt: new Date().toISOString(),
+                baseWidth: state.baseWidth,
+                totalHeight: state.totalHeight,
+                targetHeight: state.targetHeight,
+                columnGap: state.columnGap,
+                colsPerRow: state.colsPerRow,
+                cuts: state.cuts,
+                imageOrder: state.images.map(img => img.name)
+            };
+
+            const blob = new Blob([JSON.stringify(configData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const timestamp = new Date().toISOString().slice(0, 10);
+            a.href = url;
+            a.download = `eshiritori_layout_${timestamp}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('分割位置・設定データをJSONで保存しました');
+        });
+
+        // 調整結果のJSONインポート
+        importConfigInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            try {
+                const text = await file.text();
+                const config = JSON.parse(text);
+
+                if (!Array.isArray(config.cuts)) {
+                    throw new Error('無効な設定ファイル形式です');
+                }
+
+                // 数値設定を復元
+                if (typeof config.targetHeight === 'number') {
+                    state.targetHeight = config.targetHeight;
+                    targetHeightInput.value = config.targetHeight;
+                }
+                if (typeof config.columnGap === 'number') {
+                    state.columnGap = config.columnGap;
+                    gapInput.value = config.columnGap;
+                }
+                if (typeof config.colsPerRow === 'number') {
+                    state.colsPerRow = config.colsPerRow;
+                    colsPerRowInput.value = config.colsPerRow;
+                }
+
+                // 画像がすでに読み込まれている場合、ファイル名順を復元
+                if (state.images.length > 0 && Array.isArray(config.imageOrder)) {
+                    const orderMap = new Map(config.imageOrder.map((name, idx) => [name, idx]));
+                    state.images.sort((a, b) => {
+                        const idxA = orderMap.has(a.name) ? orderMap.get(a.name) : Number.MAX_SAFE_INTEGER;
+                        const idxB = orderMap.has(b.name) ? orderMap.get(b.name) : Number.MAX_SAFE_INTEGER;
+                        return idxA - idxB;
+                    });
+                }
+
+                // 座標計算を更新してからカット位置を適用
+                recalculateLayout(false);
+
+                if (state.images.length > 0) {
+                    // 総高さにわずかな誤差があっても比率または範囲内で安全に復元
+                    const scaleRatio = (config.totalHeight && state.totalHeight > 0)
+                        ? (state.totalHeight / config.totalHeight)
+                        : 1;
+                    state.cuts = config.cuts
+                        .map(c => Math.round(c * scaleRatio))
+                        .filter(c => c > 20 && c < state.totalHeight - 20);
+                    renderStrip();
+                    renderPreview();
+                    showToast(`設定を復元しました（分割線: ${state.cuts.length}箇所）`);
+                } else {
+                    // 先に設定だけ読み込んだ場合は保持しておき、画像読込後に適用できるようにする
+                    state.cuts = config.cuts;
+                    showToast('設定を読み込みました。続けて画像/PDFを追加してください');
+                }
+            } catch (err) {
+                console.error('設定読込エラー:', err);
+                showToast('設定ファイルの読み込みに失敗しました');
+            } finally {
+                importConfigInput.value = '';
+            }
+        });
+
+        // UIイベントリスナー群
+        avoidInkCheck.addEventListener('change', (e) => {
+            state.avoidInk = e.target.checked;
+            if (state.images.length > 0) {
+                recalculateLayout(true);
+                showToast(state.avoidInk ? '絵の線を自動検出して空白へずらすモードをONにしました' : '固定高さで均等分割するモードにしました');
+            }
+        });
+
+        targetHeightInput.addEventListener('change', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (val >= 200) {
+                state.targetHeight = val;
+                recalculateLayout(true);
+            }
+        });
+
+        autoSliceBtn.addEventListener('click', () => {
+            const val = parseInt(targetHeightInput.value, 10);
+            if (val >= 200) {
+                state.targetHeight = val;
+                recalculateLayout(true);
+                showToast(`全体を高さ ${val}px で自動再分割しました`);
+            }
+        });
+
+        // 左パネル：指定ページ区間（#start 〜 #end）のみの自動再分割
+        reslicePageRangeBtn.addEventListener('click', () => {
+            if (state.images.length === 0) return;
+
+            const heightVal = parseInt(targetHeightInput.value, 10);
+            if (heightVal >= 200) {
+                state.targetHeight = heightVal;
+            }
+
+            const total = state.images.length;
+            let startIdx = parseInt(resliceStartPage.value, 10) - 1;
+            let endIdx = parseInt(resliceEndPage.value, 10) - 1;
+
+            if (isNaN(startIdx) || isNaN(endIdx)) return;
+            startIdx = Math.max(0, Math.min(total - 1, startIdx));
+            endIdx = Math.max(0, Math.min(total - 1, endIdx));
+            if (startIdx > endIdx) {
+                [startIdx, endIdx] = [endIdx, startIdx];
+            }
+
+            resliceStartPage.value = startIdx + 1;
+            resliceEndPage.value = endIdx + 1;
+
+            const rangeStartY = state.images[startIdx].yStart;
+            const rangeEndY = state.images[endIdx].yEnd;
+
+            resliceBetweenY(rangeStartY, rangeEndY);
+            showToast(`#${startIdx + 1} 〜 #${endIdx + 1} の区間を高さ ${state.targetHeight}px で再分割しました`);
+        });
+
+        gapInput.addEventListener('change', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (val >= 0) {
+                state.columnGap = val;
+                renderPreview();
+            }
+        });
+
+        colsPerRowInput.addEventListener('change', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (val >= 0) {
+                state.colsPerRow = val;
+                renderPreview();
+            }
+        });
+
+        pdfColsPerPageInput.addEventListener('change', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (val >= 0) {
+                state.pdfColsPerPage = val;
+            }
+        });
+
+        sortAscBtn.addEventListener('click', () => {
+            state.images.sort(naturalCompare);
+            recalculateLayout(false);
+            showToast('ファイル名昇順に並び替えました');
+        });
+
+        sortDescBtn.addEventListener('click', () => {
+            state.images.sort((a, b) => naturalCompare(b, a));
+            recalculateLayout(false);
+            showToast('ファイル名降順に並び替えました');
+        });
+
+        reverseOrderBtn.addEventListener('click', () => {
+            if (state.images.length === 0) return;
+            state.images.reverse();
+            recalculateLayout(false);
+            showToast('画像の並び順を逆方向に反転しました');
+        });
+
+        clearAllBtn.addEventListener('click', () => {
+            state.images = [];
+            recalculateLayout(true);
+            showToast('すべての画像をクリアしました');
+        });
+
+        zoomInStripBtn.addEventListener('click', () => {
+            state.stripZoom = Math.min(1.5, state.stripZoom + 0.1);
+            renderStrip();
+        });
+
+        zoomOutStripBtn.addEventListener('click', () => {
+            state.stripZoom = Math.max(0.2, state.stripZoom - 0.1);
+            renderStrip();
+        });
+
+        showGuidesCheck.addEventListener('change', (e) => {
+            state.showGuides = e.target.checked;
+            renderPreview();
+        });
+
+        zoomInPreviewBtn.addEventListener('click', () => {
+            if (state.images.length === 0) return;
+            const current = getCurrentEffectivePreviewZoom();
+            state.previewZoom = Math.min(2.0, Math.round((current + 0.15) * 100) / 100);
+            applyPreviewZoom();
+        });
+
+        zoomOutPreviewBtn.addEventListener('click', () => {
+            if (state.images.length === 0) return;
+            const current = getCurrentEffectivePreviewZoom();
+            state.previewZoom = Math.max(0.05, Math.round((current - 0.15) * 100) / 100);
+            applyPreviewZoom();
+        });
+
+        fitPreviewBtn.addEventListener('click', () => {
+            state.previewZoom = null;
+            applyPreviewZoom();
+            previewViewport.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+        });
+
+        // 初期描画（画面幅に合わせてズーム初期値調整）
+        if (window.innerWidth < 768) {
+            state.stripZoom = 0.4;
+        }
+    </script>
+</body>
+</html>
